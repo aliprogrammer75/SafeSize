@@ -68,10 +68,10 @@ function ss_native_fcm_token41($credential){
  if(is_wp_error($response)||wp_remote_retrieve_response_code($response)!==200)return null;
  $j=json_decode(wp_remote_retrieve_body($response),true);$t=$j['access_token']??null;if(!is_string($t)||strlen($t)>4096)return null;return $access[$project]=$t;
 }
-function ss_native_send41($d,$title,$body,$events,$tag){
+function ss_native_send41($id,$d,$title,$body,$events,$tag){
  if(!ss_native_fcm_ready41($d['package']??'')||empty($d['token']))return ['status'=>503,'invalid'=>false];
  $credential=ss_native_credential41();$access=ss_native_fcm_token41($credential);if(!$access)return ['status'=>503,'invalid'=>false];
- $r=wp_safe_remote_post('https://fcm.googleapis.com/v1/projects/'.$credential['project_id'].'/messages:send',['timeout'=>8,'redirection'=>0,'headers'=>['Authorization'=>'Bearer '.$access,'Content-Type'=>'application/json'],'body'=>wp_json_encode(['message'=>['token'=>$d['token'],'data'=>['title'=>$title,'body'=>$body,'events'=>wp_json_encode(array_values($events)),'tag'=>$tag],'android'=>['priority'=>'HIGH','ttl'=>'300s']]])]);
+ $r=wp_safe_remote_post('https://fcm.googleapis.com/v1/projects/'.$credential['project_id'].'/messages:send',['timeout'=>8,'redirection'=>0,'headers'=>['Authorization'=>'Bearer '.$access,'Content-Type'=>'application/json'],'body'=>wp_json_encode(['message'=>['token'=>$d['token'],'data'=>['title'=>$title,'body'=>$body,'events'=>wp_json_encode(array_values($events)),'tag'=>$tag,'device'=>$id],'android'=>['priority'=>'HIGH','ttl'=>'300s']]])]);
  if(is_wp_error($r))return ['status'=>503,'invalid'=>false];
  $status=(int)wp_remote_retrieve_response_code($r);$j=json_decode(wp_remote_retrieve_body($r),true);$invalid=false;
  foreach($j['error']['details']??[] as $detail)if(($detail['errorCode']??'')==='UNREGISTERED')$invalid=true;
@@ -110,7 +110,7 @@ function ss_native_api41(){
    if(!ss_native_fcm_ready41($x['package'])||empty($x['token']))return [['message'=>'FCM is not registered'],409];
    if(time()-(int)($x['test_at']??0)<60)return [['message'=>'Wait one minute'],429];
    $x['test_at']=time();$d[$id]=$x;ss_native_save41($d);
-   $r=ss_native_send41($x,'SafeSize | تست اعلان بومی','این اعلان آزمایشی از سرور SafeSize ارسال شد.',[],'ss-native-test-'.time());
+   $r=ss_native_send41($id,$x,'SafeSize | تست اعلان بومی','این اعلان آزمایشی از سرور SafeSize ارسال شد.',[],'ss-native-test-'.time());
    if($r['invalid']){$d[$id]['token']='';ss_native_save41($d);}
    return [['accepted'=>$r['status']>=200&&$r['status']<300,'deliveryCode'=>$r['status']],$r['status']>=200&&$r['status']<300?200:502];
   }
@@ -136,7 +136,7 @@ function ss_native_cron41($accounts,&$h){
   $account=$accounts[(string)$x['uid']]??[];$events=ss_native_events41($x,$account);
   if(!$events)continue;$attempts++;$x['attempted']=time();$dirty=true;
   $parts=[];foreach(array_slice($events,0,8,true) as $a)$parts[]=$a['symbol'].' · '.sprintf('%.8g',$a['fired_price']);
-  $r=ss_native_send41($x,'SafeSize | هشدار قیمت',implode("\n",$parts).(count($events)>8?' +'.(count($events)-8):''),array_keys($events),'ss-native-'.substr(hash('sha256',implode(',',array_keys($events))),0,20));
+  $r=ss_native_send41($id,$x,'SafeSize | هشدار قیمت',implode("\n",$parts).(count($events)>8?' +'.(count($events)-8):''),array_keys($events),'ss-native-'.substr(hash('sha256',implode(',',array_keys($events))),0,20));
   if($r['status']>=200&&$r['status']<300){$valid=[];foreach($account['alerts']??[] as $a)if(isset($a['event'])&&(isset($events[$a['event']])||isset($x['ack'][$a['event']])))$valid[$a['event']]=true;$x['ack']=$valid;$h['sent']++;$h['native_sent']=($h['native_sent']??0)+1;}
   elseif($r['invalid']){$x['token']='';$x['ack']=[];}else $h['status']='delivery_retry';
  }unset($x);if($dirty)ss_native_save41($d);
