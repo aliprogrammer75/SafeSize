@@ -43,7 +43,7 @@ function ss_native_pair41($hash){
  }
  ?><!doctype html><html lang="fa" dir="rtl"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>اتصال SafeSize اندروید</title><style>body{background:#131722;color:#eee;font:16px Tahoma,sans-serif;max-width:440px;margin:40px auto;padding:16px;line-height:1.9}main{border:1px solid #434853;padding:20px;border-radius:12px}input[type=text],input[type=password]{width:95%;padding:10px}button,input[type=submit]{background:#2962ff;color:white;border:0;padding:12px;border-radius:7px;font:inherit}code{display:block;direction:ltr;letter-spacing:3px;font-size:24px}a{color:#9ab9ff}</style><main><h1>اتصال اپلیکیشن SafeSize</h1><?php
  if(!$uid){echo '<p>برای اتصال یک‌باره دستگاه، وارد حساب خود شوید.</p>';wp_login_form(['redirect'=>$target,'remember'=>true,'value_remember'=>true,'label_log_in'=>'ورود به حساب']);}
- else{echo '<p>فقط اگر این کد با کد نمایش‌داده‌شده در اپلیکیشن شما یکسان است، اتصال را تأیید کنید.</p><code>'.esc_html(strtoupper(substr($hash,0,8))).'</code>';if($notice)echo '<p>'.esc_html($notice).'</p>';if(!$done){echo '<form method="post" action="'.esc_url($target).'">';wp_nonce_field('safesize_native_pair_'.$hash);echo '<button type="submit">تأیید اتصال دستگاه</button></form>';}}
+ else{echo '<p>حساب: '.esc_html(wp_get_current_user()->display_name).'</p><p>فقط اگر این کد با کد نمایش‌داده‌شده در اپلیکیشن شما یکسان است، اتصال را تأیید کنید.</p><code>'.esc_html(strtoupper(substr($hash,0,8))).'</code>';if($notice)echo '<p>'.esc_html($notice).'</p>';if(!$done){echo '<form method="post" action="'.esc_url($target).'">';wp_nonce_field('safesize_native_pair_'.$hash);echo '<button type="submit">تأیید اتصال دستگاه</button></form>';}}
  echo '<p><a href="'.esc_url(home_url('/safesize/')).'">بازگشت به SafeSize</a></p></main></html>';exit;
 }
 function ss_native_manage41(){
@@ -97,7 +97,7 @@ function ss_native_api41(){
    if(empty($x['claimed'])){$x['claimed']=true;$x['package']=$package;$x['expires']=time()+90*86400;$d[$id]=$x;ss_native_save41($d);}
   }elseif(empty($x['claimed']))return [['message'=>'Claim required'],403];
   if($action==='revoke'){unset($d[$id]);ss_native_save41($d);return [['revoked'=>true],200];}
-  if(!in_array($action,['claim','status','register','test'],true))return [['message'=>'Invalid action'],400];
+  if(!in_array($action,['claim','status','register','test','alerts'],true))return [['message'=>'Invalid action'],400];
   if($action==='register'){
    if(!ss_native_fcm_ready41($x['package']))return [['message'=>'FCM is not configured'],503];
    $t=$b['token']??null;if(!is_string($t)||strlen($t)<32||strlen($t)>4096||!preg_match('/^[A-Za-z0-9_:\-]+$/D',$t))return [['message'=>'Invalid token'],400];
@@ -114,8 +114,12 @@ function ss_native_api41(){
    if($r['invalid']){$d[$id]['token']='';ss_native_save41($d);}
    return [['accepted'=>$r['status']>=200&&$r['status']<300,'deliveryCode'=>$r['status']],$r['status']>=200&&$r['status']<300?200:502];
   }
-  $accounts=ss_accounts38();$uid=(int)$x['uid'];$account=$accounts[(string)$uid]??null;
-  return [['linked'=>true,'configured'=>ss_native_fcm_ready41($x['package']),'registered'=>!empty($x['token']),'firebase'=>ss_native_config41($x['package']),'activeAlerts'=>count(array_filter($account['alerts']??[],static fn($a)=>empty($a['hit']))),'expires'=>$x['expires']],200];
+  $accounts=ss_accounts38();$uid=(int)$x['uid'];
+  // Use the same revision-checked storage as the browser, never a second Android alert list.
+  [$accountData,$accountStatus]=ss_account_delta38($accounts,ss_devices(),$uid,$action==='alerts'?$b:null);
+  if($accountStatus!==200)return [$accountData,$accountStatus];
+  $rows=$accountData['alerts'];$user=get_userdata($uid);
+  return [['linked'=>true,'configured'=>(bool)ss_native_fcm_ready41($x['package']),'registered'=>!empty($x['token']),'firebase'=>ss_native_config41($x['package']),'activeAlerts'=>count(array_filter($rows,static fn($a)=>empty($a['hit']))),'alerts'=>$rows,'revision'=>$accountData['revision'],'accountLabel'=>$user?sanitize_text_field($user->display_name):'','expires'=>$x['expires']],200];
  });
  wp_send_json($res,$status);
 }
