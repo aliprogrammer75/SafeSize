@@ -188,7 +188,13 @@ def push(c,desktop):
     route="push=1&device="+device
     registered=False
     sub_created=False
+    stage="prepare Android foreground"
     try:
+        c.call("Page.bringToFront")
+        wait_for(lambda:c.js("!document.hidden&&document.readyState==='complete'"),30,"Push browser foreground")
+        print("PUSH STAGE:",stage,flush=True)
+        stage="notification permission and device status"
+        print("PUSH STAGE:",stage,flush=True)
         adb("shell","pm","grant","com.android.chrome","android.permission.POST_NOTIFICATIONS")
         c.call("Browser.grantPermissions",{"origin":ORIGIN,"permissions":["notifications"]})
         info=ok(request(c.js,route),"Push GET")
@@ -196,24 +202,37 @@ def push(c,desktop):
         c.ws.settimeout(40)
         args=json.dumps({"route":route,"device":device,"key":info["publicKey"],"nonce":info["nonce"]})
         # Real PushManager subscription; no DevTools synthetic push injection.
+        stage="real subscription registration"
+        print("PUSH STAGE:",stage,flush=True)
         result=c.call("Runtime.evaluate",{"expression":"""(async a=>{const timeout=(p,ms)=>Promise.race([p,new Promise((_,r)=>setTimeout(()=>r(Error('timeout')),ms))]);try{const r=await timeout(navigator.serviceWorker.register('/safesize/?sw=1',{scope:'/safesize/',updateViaCache:'none'}),10000),reg=r.active?r:await timeout(navigator.serviceWorker.ready,8000),k=a.key.replace(/-/g,'+').replace(/_/g,'/'),key=Uint8Array.from(atob(k.padEnd(Math.ceil(k.length/4)*4,'=')),c=>c.charCodeAt(0));const sub=await reg.pushManager.getSubscription()||await timeout(reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:key}),15000);const response=await fetch('/safesize/?'+a.route,{method:'POST',headers:{'Content-Type':'application/json','X-SafeSize-Nonce':a.nonce},credentials:'same-origin',body:JSON.stringify({action:'subscribe',device:a.device,subscription:sub.toJSON(),alerts:[]})});let d={};try{d=await response.json()}catch(_){}return {sub:true,status:response.status,active:!!d.active}}catch(e){return {sub:false,error:e.name}}})("""+args+")","awaitPromise":True,"returnByValue":True,"userGesture":True})
         state=result.get("result",{}).get("value",{})
         sub_created=bool(state.get("sub"));registered=state.get("status")==200 and state.get("active")
+        print("PUSH REGISTRATION:",{k:v for k,v in state.items() if k in ("sub","status","active","error")},flush=True)
         assert registered,"Real subscription/registration not confirmed: "+str({k:v for k,v in state.items() if k in ("sub","status","active","error")})
+        stage="send server push to background device"
+        print("PUSH STAGE:",stage,flush=True)
         adb("shell","input","keyevent","KEYCODE_HOME");time.sleep(2)
         sender=ok(request(desktop,route),"Independent desktop push status")
         sent=ok(request(desktop,route,{"action":"test","device":device},sender["nonce"]),"Actual server push test")
+        print("PUSH DELIVERY:",{"accepted":bool(sent.get("accepted")),"deliveryCode":sent.get("deliveryCode")},flush=True)
         assert sent.get("accepted") and 200<=sent.get("deliveryCode",0)<300
         check("Actual server accepted VAPID push",{"delivery_code":sent["deliveryCode"],"android_background":True})
         def received():
             return c.js("(async()=>{const r=await navigator.serviceWorker.getRegistration('/safesize/');return (await r.getNotifications({tag:'ss-test'})).map(n=>({tag:n.tag,title:n.title}))})()")
+        stage="service worker notification"
+        print("PUSH STAGE:",stage,flush=True)
         notices=wait_for(received,45,"Actual server notification received")
         assert any(n["tag"]=="ss-test" and "SafeSize" in n["title"] for n in notices)
+        stage="Android notification shade"
+        print("PUSH STAGE:",stage,flush=True)
         adb("shell","cmd","statusbar","expand-notifications");time.sleep(2)
         node=screen()
         visible=any("SafeSize" in ((n.get("text") or "")+" "+(n.get("content-desc") or "")) and ("تست" in ((n.get("text") or "")+" "+(n.get("content-desc") or ""))) for n in node.iter("node"))
         assert visible,"Real notification not found in Android shade"
         check("Real server push received in Android notification shade",{"service_worker":True,"visible":True})
+    except Exception as e:
+        print("PUSH FAILURE:",stage,type(e).__name__,flush=True)
+        raise
     finally:
         # Always remove only the randomized QA device. No other device touched.
         try:
