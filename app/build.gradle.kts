@@ -16,9 +16,21 @@ android {
         targetSdk = 34
         versionCode = 2
         versionName = "1.1-unified"
+        manifestPlaceholders["safesizeAppLabel"] = "@string/app_name"
     }
 
     buildTypes {
+        // Side-by-side physical-phone acceptance build: never replaces com.example.
+        create("qa") {
+            initWith(getByName("debug"))
+            applicationIdSuffix = ".qa"
+            versionNameSuffix = "-qa"
+            matchingFallbacks += listOf("debug")
+            isDebuggable = true
+            signingConfig = signingConfigs.getByName("debug")
+            resValue("string", "safesize_qa_name", "SafeSize QA")
+            manifestPlaceholders["safesizeAppLabel"] = "@string/safesize_qa_name"
+        }
         release {
             isMinifyEnabled = false
         }
