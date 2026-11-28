@@ -1,0 +1,41 @@
+name: SafeSize isolated worker recovery QA
+on:
+  workflow_dispatch:
+  push:
+    branches: [unified-web-mobile]
+    paths: ['.github/workflows/worker-recovery-qa.yml']
+permissions:
+  contents: read
+concurrency:
+  group: safesize-worker-recovery-qa
+  cancel-in-progress: false
+jobs:
+  worker:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install supported Chromium environment
+        run: |
+          python -m pip install playwright==1.51.0
+          python -m playwright install --with-deps chromium
+      - name: Verify fresh worker and update lifecycle
+        run: |
+          python - <<'PY'
+          import json
+          from playwright.sync_api import sync_playwright
+          with sync_playwright() as p:
+              b=p.chromium.launch(headless=True)
+              for mobile in (False,True):
+                  ctx=b.new_context(**(p.devices["Pixel 7"] if mobile else {}),permissions=["notifications"])
+                  page=ctx.new_page()
+                  r=page.goto("https://alifatemii.ir/safesize/?login=1",wait_until="domcontentloaded",timeout=35000)
+                  assert r.status==200
+                  result=page.evaluate("""async()=>{const u='/safesize/index.php?sw=1&v=40',r=await fetch(u,{cache:'no-store'});if(!r.ok)throw Error('HTTP '+r.status);const reg=await Promise.race([navigator.serviceWorker.register(u,{scope:'/safesize/',updateViaCache:'none'}),new Promise((_,rej)=>setTimeout(()=>rej(Error('registration timeout')),25000))]);const ready=await Promise.race([navigator.serviceWorker.ready,new Promise((_,rej)=>setTimeout(()=>rej(Error('activation timeout')),25000))]);return {active:ready.active?.state,scope:reg.scope,cache:r.headers.get('cache-control'),source:ready.active?.scriptURL};}""")
+                  assert result["active"]=="activated" and result["scope"]=="https://alifatemii.ir/safesize/"
+                  print("PASS", "mobile viewport Chromium" if mobile else "desktop Chromium",json.dumps(result),flush=True)
+                  ctx.close()
+              b.close()
+          PY
