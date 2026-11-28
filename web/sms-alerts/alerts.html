@@ -1,0 +1,70 @@
+<style>
+#ss-account-alerts {direction:rtl; margin-top:1rem; border-top:1px solid var(--border); padding-top:.75rem; min-width:0}
+#ss-account-alerts h3,#ss-account-alerts p {margin:.45rem 0}
+#ss-account-alerts form {display:grid; gap:.6rem; grid-template-columns:repeat(2,minmax(0,1fr)); margin:.7rem 0}
+#ss-account-alerts form[hidden],#ss-account-alerts [hidden] {display:none}
+#ss-account-alerts label {display:grid; gap:.2rem; min-width:0}
+#ss-account-alerts input:not([type=checkbox]),#ss-account-alerts select {width:100%; min-width:0; box-sizing:border-box}
+#ss-account-alerts .ss-alert-wide {grid-column:1/-1}
+#ss-account-alerts fieldset {margin:0; min-width:0; border:1px solid var(--border)}
+#ss-account-alerts fieldset label {display:inline-flex; align-items:center; padding:.3rem; gap:.35rem}
+#ss-account-alerts ul {list-style:none; padding:0; margin:0}
+#ss-account-alerts li {display:flex; align-items:center; flex-wrap:wrap; gap:.35rem; border-top:1px solid var(--border); padding:.45rem 0}
+#ss-account-alerts li span {flex:1 1 12rem; overflow-wrap:anywhere}
+#ss-account-alerts .ss-alert-actions {display:flex; flex-wrap:wrap; gap:.4rem}
+@media(max-width:420px) {
+ #ss-account-alerts form {grid-template-columns:minmax(0,1fr)}
+ #ss-account-alerts input:not([type=checkbox]),#ss-account-alerts select {font-size:16px}
+}
+</style>
+<section id="ss-account-alerts" aria-labelledby="ss-account-alerts-title">
+ <h3 id="ss-account-alerts-title">هشدارهای حساب</h3>
+ <p id="ss-account-alert-status" role="status">در حال بررسی حساب…</p>
+ <a id="ss-account-alert-login" href="/wp-login.php?redirect_to=%2Fsafesize%2F" hidden>ورود به حساب SafeSize</a>
+ <div id="ss-account-alert-body" hidden>
+  <div class="ss-alert-actions">
+   <button type="button" id="ss-account-alert-new">ساخت هشدار</button>
+   <button type="button" id="ss-account-alert-refresh">تازه‌سازی</button>
+  </div>
+  <form id="ss-account-alert-form" hidden>
+   <label>نماد <input name="symbol" type="text" dir="ltr" required maxlength="24" pattern="[A-Z0-9]{2,20}USDT"></label>
+   <label>نوع قیمت
+    <select name="type"><option value="LAST_PRICE">آخرین معامله</option><option value="MARK_PRICE">قیمت مرجع (Mark)</option></select>
+   </label>
+   <label>شرط
+    <select name="kind">
+     <option value="TOUCH">رسیدن به سطح</option><option value="CROSS_UP">عبور رو به بالا</option>
+     <option value="CROSS_DOWN">عبور رو به پایین</option><option value="TP">حد سود</option><option value="SL">حد ضرر</option>
+    </select>
+   </label>
+   <label>سطح قیمت (USDT) <input name="price" type="text" inputmode="decimal" dir="ltr" maxlength="37" required></label>
+   <label id="ss-account-alert-side" hidden>جهت پوزیشن
+    <select name="side"><option value="long">خرید (Long)</option><option value="short">فروش (Short)</option></select>
+   </label>
+   <fieldset class="ss-alert-wide"><legend>روش اطلاع‌رسانی</legend>
+    <label><input type="checkbox" name="channel" value="app">داخل برنامه</label>
+    <label><input type="checkbox" name="channel" value="push">پوش نوتیفیکیشن</label>
+    <label><input type="checkbox" name="channel" value="sms">پیامک</label>
+    <p id="ss-account-alert-channel-note"></p>
+   </fieldset>
+   <div class="ss-alert-actions ss-alert-wide">
+    <button type="submit">ذخیره هشدار</button>
+    <button type="button" id="ss-account-alert-cancel">انصراف</button>
+   </div>
+  </form>
+  <ul id="ss-account-alert-rules" aria-label="فهرست هشدارهای حساب"></ul>
+  <details id="ss-account-alert-phone" hidden>
+   <summary>شماره موبایل و پیامک</summary>
+   <p id="ss-account-alert-mobile"></p>
+   <form id="ss-account-alert-verify-start">
+    <label>شماره موبایل <input name="phone" type="tel" dir="ltr" maxlength="24" autocomplete="tel" required></label>
+    <div class="ss-alert-actions"><button type="submit">دریافت کد تأیید</button></div>
+   </form>
+   <form id="ss-account-alert-verify-code" hidden>
+    <label>کد ۶ رقمی <input name="code" type="text" inputmode="numeric" dir="ltr" maxlength="6" autocomplete="one-time-code" required></label>
+    <div class="ss-alert-actions"><button type="submit">تأیید شماره</button></div>
+   </form>
+   <button type="button" id="ss-account-alert-remove" hidden>حذف شماره و خاموش‌کردن پیامک</button>
+  </details>
+ </div>
+</section>
