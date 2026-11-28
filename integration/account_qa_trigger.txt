@@ -23,3 +23,5 @@ Verify foreground periodic scheduler after timing correction and source-state di
 Validate complete shared baseline before timed updates; isolate notification failure stage.
 
 Verify automatic viewport stays local while all shared Workspace settings converge and transfer in both directions.
+
+Verify startup recovery on disposable emulator before account UI acceptance.
