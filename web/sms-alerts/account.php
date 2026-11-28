@@ -47,7 +47,9 @@ function ss_sms_public(array $state, int $uid): array {
         'mobile' => $last === null ? null : '09•••••' . $last,
         'verifyPending' => ($user['otp']['expires'] ?? 0) >= time(),
         'rules' => $rules,
-        'remaining' => max(0, SS_SMS_ATTEMPTS_DAY - ($state['day']['alerts'][$uid] ?? 0)),
+        'remaining' => ss_sms_pilot()
+            ? (empty($user['pilotAlert']) ? 1 : 0)
+            : max(0, SS_SMS_ATTEMPTS_DAY - ($state['day']['alerts'][$uid] ?? 0)),
         'sent' => (int)($user['sent'] ?? 0),
         'nonce' => wp_create_nonce('safesize_account_alerts_v1'),
         'scope' => hash_hmac('sha256', 'safesize-account-alerts:' . $uid, wp_salt('auth')),
@@ -84,6 +86,9 @@ function ss_sms_start_phone(int $uid, mixed $input): array {
         if (!isset($state['users'][$uid]) && count($state['users']) >= SS_SMS_ACCOUNTS) {
             return ss_sms_problem('ظرفیت آزمایشی سرویس تکمیل است.', 409);
         }
+        if (ss_sms_pilot() && !empty($user['pilotOtp'])) {
+            return ss_sms_problem('سهمیه کد تأیید پایلوت استفاده شده است.', 429);
+        }
         $day = &$state['day'];
         if (($user['otpAt'] ?? 0) > $now - 120 || $day['total'] >= SS_SMS_TOTAL_DAY ||
             ($day['otp'][$uid] ?? 0) >= SS_SMS_OTP_DAY || ($day['targets'][$target] ?? 0) >= SS_SMS_OTP_DAY) {
@@ -93,6 +98,7 @@ function ss_sms_start_phone(int $uid, mixed $input): array {
         $day['otp'][$uid] = ($day['otp'][$uid] ?? 0) + 1;
         $day['targets'][$target] = ($day['targets'][$target] ?? 0) + 1;
         $user['otpAt'] = $now;
+        if (ss_sms_pilot()) $user['pilotOtp'] = true;
         $user['otp'] = [
             'id' => $challenge,
             'hash' => ss_sms_mac('otp', $uid . ':' . $challenge . ':' . $code),

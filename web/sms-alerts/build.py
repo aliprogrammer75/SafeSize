@@ -34,7 +34,8 @@ def build(source):
         (
             "if (($_GET['push']??'')==='1') {",
             "$ss_account_alerts = ($_GET['account-alerts'] ?? '') === '1';\n"
-            "if ($ss_account_alerts || (($_GET['push']??'')==='1')) {",
+            "$ss_sms_check = PHP_SAPI === 'cli' && ($argv[1] ?? '') === '--safesize-sms-check';\n"
+            "if ($ss_sms_check || $ss_account_alerts || (($_GET['push']??'')==='1')) {",
         ),
         (
             "function ss_cron(){",
@@ -58,6 +59,11 @@ def build(source):
         ),
         (
             " if ($ss_local_cron) { [$d,$status]=ss_lock('ss_cron',0);",
+            " if ($ss_sms_check) {\n"
+            "  $result=ss_sms_check_connection();\n"
+            "  echo wp_json_encode($result).PHP_EOL;\n"
+            "  exit($result['status']==='connected'?0:1);\n"
+            " }\n"
             " if ($ss_account_alerts) { ss_sms_route(); exit; }\n"
             " if ($ss_local_cron) { [$d,$status]=ss_alert_cron();",
         ),

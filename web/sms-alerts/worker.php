@@ -98,6 +98,11 @@ function ss_sms_claim(string $channel): array {
                         continue;
                     }
                     if ($state['pause'] > $now) continue;
+                    if (ss_sms_pilot() && !empty($user['pilotAlert'])) {
+                        $rule['sms'] = 'limit';
+                        $changed = true;
+                        continue;
+                    }
                     $day = &$state['day'];
                     if ($day['total'] >= SS_SMS_TOTAL_DAY || ($day['alerts'][$uid] ?? 0) >= SS_SMS_ATTEMPTS_DAY) {
                         $rule['sms'] = 'limit';
@@ -105,6 +110,7 @@ function ss_sms_claim(string $channel): array {
                         continue;
                     }
                     $work['phone'] = ss_sms_open($user['phone']['sealed']);
+                    if (ss_sms_pilot()) $user['pilotAlert'] = true;
                     $day['total']++;
                     $day['alerts'][$uid] = ($day['alerts'][$uid] ?? 0) + 1;
                     $rule['tries'] = ($rule['tries'] ?? 0) + 1;
@@ -139,7 +145,8 @@ function ss_sms_finish(array $work, string $channel, array $outcome): void {
             }
             $status = $outcome['status'];
             if ($status === 'insufficient_credit') $state['pause'] = time() + 300;
-            if (in_array($status, ['insufficient_credit', 'retry'], true) && $rule['tries'] < 3) {
+            if (ss_sms_pilot() && $status === 'retry') $status = 'rejected';
+            if (!ss_sms_pilot() && in_array($status, ['insufficient_credit', 'retry'], true) && $rule['tries'] < 3) {
                 $rule['retryReason'] = $status;
                 $rule['next'] = time() + ($status === 'insufficient_credit' ? 300 : 120);
                 $status = 'retry';

@@ -26,6 +26,8 @@ function wp_safe_remote_post($url, $options) {
     same(0, $options['redirection'], 'TLS transport must not redirect');
     same(true, $options['sslverify'], 'TLS verification');
     parse_str($options['body'], $body);
+    if (str_ends_with($url, '/GetCredit')) return ['RetStatus' => 1, 'Value' => '50'];
+    if (str_ends_with($url, '/GetBasePrice')) return ['RetStatus' => 1, 'Value' => '3130.00'];
     if (str_ends_with($url, '/GetDeliveries2')) {
         same('12345678901234567890', $body['recId'], 'receipt precision');
         return ['RetStatus' => 1, 'Value' => '1'];
@@ -151,5 +153,35 @@ same(4, count($GLOBALS['smsCalls']), 'Quota prevents billable request');
 same(200, ss_sms_modify(123, ['action' => 'removePhone'])[1], 'Disable and remove phone');
 same(null, ss_sms_public(ss_sms_load(), 123)['mobile'], 'Hide removed phone');
 same([], ss_sms_public(ss_sms_load(), 123)['rules'][0]['channels'], 'SMS disabled across rules');
+
+$GLOBALS['options'] = [];
+$GLOBALS['smsCalls'] = [];
+putenv('SAFESIZE_SMS_MODE=off');
+same(['status' => 'connected', 'smsCredit' => '50', 'basePriceRial' => '3130.00'],
+    ss_sms_check_connection(), 'Read-only provider check works with sending disabled');
+same(0, count($GLOBALS['smsCalls']), 'API health check sends no SMS');
+
+putenv('SAFESIZE_SMS_MODE=pilot');
+same(false, ss_sms_enabled(123), 'Pilot rejects configurations with more than one ID');
+putenv('SAFESIZE_SMS_USERS=123');
+$GLOBALS['providerResponse'] = $accepted;
+same(false, ss_sms_enabled(125), 'Pilot blocks any other account');
+same(200, ss_sms_start_phone(123, '09123456789')[1], 'Pilot permits a single verification request');
+$otp = $GLOBALS['smsCalls'][0]['text'];
+$state = ss_sms_load();
+$state['users'][123]['otpAt'] = 0;
+ss_sms_store($state);
+same(429, ss_sms_start_phone(123, '09123456789')[1], 'Pilot OTP cap persists beyond normal cooldown');
+same(200, ss_sms_modify(123, ['action' => 'verify', 'code' => $otp])[1], 'Pilot number verification');
+same(200, ss_sms_modify(123, $next)[1], 'Pilot first rule');
+same(200, ss_sms_modify(123, $cap)[1], 'Pilot second rule retained');
+$GLOBALS['providerResponse'] = ['RetStatus' => 0, 'Value' => '6'];
+ss_sms_evaluate(['BTCUSDT' => ['lastPrice' => '95000']]);
+ss_sms_dispatch();
+ss_sms_dispatch();
+same(2, count($GLOBALS['smsCalls']), 'Pilot blocks both reattempts and follow-up alert SMS');
+$rules = ss_sms_public(ss_sms_load(), 123)['rules'];
+same('rejected', $rules[0]['sms'], 'Pilot records original refusal');
+same('limit', $rules[1]['sms'], 'Pilot excludes second alert after first attempt');
 
 echo $GLOBALS['passed'] . " assertions passed.\n";

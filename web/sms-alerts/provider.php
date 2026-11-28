@@ -7,14 +7,19 @@ function ss_sms_setting(string $name): string {
     return trim((string)(defined($name) ? constant($name) : getenv($name)));
 }
 
+function ss_sms_pilot(): bool {
+    return ss_sms_setting('MODE') === 'pilot';
+}
+
 function ss_sms_enabled(int $uid): bool {
-    if (ss_sms_setting('MODE') !== 'live' || !ss_sms_key() ||
+    if (!in_array(ss_sms_setting('MODE'), ['pilot', 'live'], true) || !ss_sms_key() ||
         ss_sms_setting('USERNAME') === '' || ss_sms_setting('API_KEY') === '') return false;
     foreach (['OTP_PATTERN', 'ALERT_PATTERN'] as $name) {
         if (!preg_match('/^[1-9][0-9]{0,9}$/D', ss_sms_setting($name)) ||
             (int)ss_sms_setting($name) > 2147483647) return false;
     }
     $users = ss_sms_setting('USERS');
+    if (ss_sms_pilot()) return $uid > 0 && (string)$uid === $users;
     return in_array((string)$uid, preg_split('/\s*,\s*/', $users), true) || $users === '*';
 }
 
@@ -107,4 +112,27 @@ function ss_sms_delivery(string $receipt): ?string {
         '-1', '2', '3', '5', '16', '35', '300', '500' => 'undelivered',
         default => null,
     };
+}
+
+function ss_sms_check_connection(): array {
+    if (ss_sms_setting('USERNAME') === '' || ss_sms_setting('API_KEY') === '') {
+        return ['status' => 'credentials_missing'];
+    }
+    $credit = ss_sms_provider('GetCredit', []);
+    $value = ss_sms_get_value($credit);
+    if ($value === null) {
+        $code = $credit['Value'] ?? null;
+        return ['status' => 'credit_check_failed'] +
+            (is_scalar($code) && in_array((string)$code, ['-108', '-109', '-110', '-111'], true)
+                ? ['providerCode' => (int)$code] : []);
+    }
+    $price = ss_sms_get_value(ss_sms_provider('GetBasePrice', []));
+    return ['status' => 'connected', 'smsCredit' => $value, 'basePriceRial' => $price];
+}
+
+function ss_sms_get_value(?array $response): ?string {
+    $value = $response['Value'] ?? null;
+    if (!in_array($response['RetStatus'] ?? null, [1, '1'], true) || !is_scalar($value)) return null;
+    $value = (string)$value;
+    return preg_match('/^[0-9]{1,12}(?:\.[0-9]{1,6})?$/D', $value) ? $value : null;
 }
