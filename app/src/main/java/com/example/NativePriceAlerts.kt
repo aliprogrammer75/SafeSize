@@ -85,6 +85,16 @@ internal object NativeSessionStore {
         try { stream.write(bytes); f.finishWrite(stream) }
         catch (e: Exception) { f.failWrite(stream); throw e }
     }
+    @Synchronized fun replaceIfCurrent(c: Context, old: NativeSession, next: NativeSession): Boolean {
+        if (load(c)?.secret != old.secret) return false
+        save(c, next)
+        return true
+    }
+    @Synchronized fun clearIfCurrent(c: Context, secret: String): Boolean {
+        if (load(c)?.secret != secret) return false
+        clear(c)
+        return true
+    }
     @Synchronized fun clear(c: Context) { file(c).delete() }
 }
 internal fun newNativeSecret(): String = ByteArray(32).also { SecureRandom().nextBytes(it) }.toHex()
@@ -157,12 +167,12 @@ internal object NativeFirebase {
 
 internal object NativeNotifications {
     fun permitted(c: Context): Boolean {
-        val manager = c.getSystemService(NotificationManager::class.java)
+        val manager = c.getSystemService(NotificationManager::class.java) ?: return false
         return manager.areNotificationsEnabled() &&
             (Build.VERSION.SDK_INT < 33 || ContextCompat.checkSelfPermission(c, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED)
     }
     fun channel(c: Context) {
-        val manager = c.getSystemService(NotificationManager::class.java)
+        val manager = c.getSystemService(NotificationManager::class.java) ?: return
         val ch = NotificationChannel(CHANNEL, "هشدار قیمت SafeSize", NotificationManager.IMPORTANCE_HIGH).apply {
             description = "هشدارهای مشترک قیمت حساب SafeSize"
             enableVibration(true)
@@ -183,7 +193,7 @@ internal object NativeNotifications {
             .setStyle(NotificationCompat.BigTextStyle().bigText(body.take(1000)))
             .setPriority(NotificationCompat.PRIORITY_HIGH).setCategory(NotificationCompat.CATEGORY_ALARM)
             .setContentIntent(pending).setAutoCancel(true).build()
-        c.getSystemService(NotificationManager::class.java).notify(tag.hashCode(), notification)
+        c.getSystemService(NotificationManager::class.java)?.notify(tag.hashCode(), notification)
     }
 }
 class SafeSizeApplication : Application() {
@@ -201,8 +211,10 @@ class SafeSizeMessagingService : FirebaseMessagingService() {
         if (NativeSessionStore.load(this)?.linked == true) NativeRegistrationWorker.schedule(this)
     }
     override fun onMessageReceived(message: RemoteMessage) {
-        if (NativeSessionStore.load(this)?.linked != true || !NativeNotifications.permitted(this)) return
+        val session = NativeSessionStore.load(this)?.takeIf { it.linked } ?: return
+        if (!NativeNotifications.permitted(this)) return
         val data = message.data
+        if (data["device"] != nativePairHash(session.secret)) return
         val tag = data["tag"] ?: return
         if (!tag.startsWith("ss-native-")) return
         val title = data["title"] ?: "SafeSize"
@@ -229,19 +241,19 @@ class NativeRegistrationWorker(c: Context, p: WorkerParameters) : Worker(c, p) {
             val status = NativeAlertApi.call(session.secret, "status")
             if (status.status == 401) {
                 // An expired/revoked session must never continue receiving another account's alerts.
-                NativeSessionStore.clear(c); NativeFirebase.stop(c); return Result.success()
+                if (NativeSessionStore.clearIfCurrent(c, session.secret)) NativeFirebase.stop(c); return Result.success()
             }
             if (status.status != 200) return Result.retry()
             val config = status.json.optJSONObject("firebase")
             if (!status.json.optBoolean("configured") || config == null) return Result.success()
-            NativeSessionStore.save(c, session.copy(firebase = config))
+            if (!NativeSessionStore.replaceIfCurrent(c, session, session.copy(firebase = config))) return Result.success()
             if (!NativeNotifications.permitted(c)) return Result.success()
             if (!NativeFirebase.initialize(c, config)) return Result.failure()
             val token = Tasks.await(FirebaseMessaging.getInstance().token, 25, TimeUnit.SECONDS)
             val reply = NativeAlertApi.call(session.secret, "register", JSONObject().put("token", token))
             when {
                 reply.status == 200 && reply.json.optBoolean("registered") -> Result.success()
-                reply.status == 401 -> { NativeSessionStore.clear(c); NativeFirebase.stop(c); Result.success() }
+                reply.status == 401 -> { if (NativeSessionStore.clearIfCurrent(c, session.secret)) NativeFirebase.stop(c); Result.success() }
                 reply.status == 400 -> Result.failure()
                 else -> Result.retry()
             }
