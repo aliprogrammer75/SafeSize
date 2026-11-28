@@ -4,7 +4,25 @@ declare(strict_types=1);
 // REST contract ported from the earlier SafeSize Node adapter (ui-bitunix-v1).
 function ss_sms_setting(string $name): string {
     $name = 'SAFESIZE_SMS_' . $name;
-    return trim((string)(defined($name) ? constant($name) : getenv($name)));
+    if (defined($name)) return trim((string)constant($name));
+    $env = getenv($name);
+    return trim((string)($env !== false ? $env : (ss_sms_private_settings()[$name] ?? '')));
+}
+
+function ss_sms_private_settings(): array {
+    static $settings;
+    if (isset($settings)) return $settings;
+    $settings = [];
+    $root = defined('ABSPATH') ? realpath(ABSPATH) : false;
+    if (!$root) return $settings;
+    $path = dirname($root) . '/safesize-sms.ini';
+    if (!is_file($path) || is_link($path)) return $settings;
+    $permissions = fileperms($path);
+    $size = filesize($path);
+    if ($permissions === false || ($permissions & 077) !== 0 || $size === false || $size > 4096) return $settings;
+    $data = @parse_ini_file($path, false, INI_SCANNER_RAW);
+    if (is_array($data)) $settings = $data;
+    return $settings;
 }
 
 function ss_sms_pilot(): bool {
