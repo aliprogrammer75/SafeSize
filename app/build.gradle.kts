@@ -33,6 +33,7 @@ android {
 }
 
 dependencies {
+    testImplementation("junit:junit:4.13.2")
     implementation("androidx.browser:browser:1.8.0")
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.lifecycle.runtime.ktx)
@@ -50,4 +51,9 @@ dependencies {
     implementation(libs.androidx.datastore.preferences)
     implementation(libs.vico.compose)
     implementation(libs.vico.compose.m3)
+}
+
+// Synthetic compatibility fixture consumed by the cross-platform crypto test.
+tasks.withType<org.gradle.api.tasks.testing.Test>().configureEach {
+    systemProperty("safesize.legacy.fixture", layout.buildDirectory.file("legacy-journal-qa.json").get().asFile.absolutePath)
 }
