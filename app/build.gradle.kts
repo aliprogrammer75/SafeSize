@@ -47,6 +47,8 @@ android {
 dependencies {
     testImplementation("junit:junit:4.13.2")
     implementation("androidx.browser:browser:1.8.0")
+    implementation("com.google.firebase:firebase-messaging:24.0.3")
+    implementation("androidx.work:work-runtime-ktx:2.9.1")
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.lifecycle.runtime.ktx)
     implementation(libs.androidx.activity.compose)
