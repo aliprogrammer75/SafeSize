@@ -1,3 +1,4 @@
+# Retry endurance after foreground chart startup recovery; actual 7200-second assertions unchanged.
 # Post-account-QA endurance: validate live viewport isolation release after account acceptance run 46155805046.
 name: SafeSize Android two hour endurance
 on:
