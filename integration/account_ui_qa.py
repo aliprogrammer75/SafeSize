@@ -266,17 +266,19 @@ def run_ui(page,c,request,ok,revision,safe_workspace,check):
         a.enable(original)
         checkpoint("converge full initial Workspace baseline")
         settle(original)
+        server_view_before=(get("workspace=1").get("snapshot") or {}).get("entries",{}).get("safesize:viewport:auto:v1")
         # Deliberately create distinct ephemeral viewport anchors on the two
         # isolated browsers; verify the real periodic uploader ignores them.
         for dev,anchor in ((d,111),(a,222)):
             dev.js("localStorage.setItem('safesize:viewport:auto:v1',"+json.dumps(json.dumps([{"i":0,"anchor":anchor,"space":7,"atLive":False}]))+");true")
-        check("Both clients share full Workspace baseline",{"all_allowlisted_settings":True,"local_and_base_match_server":True})
+        check("Both clients share full Workspace baseline",{"all_shared_settings":True,"local_and_base_match_server":True})
         one={"owner":"safesize-qa-ci","marker":"qa-ui-desktop-"+uuid.uuid4().hex}
         two={"owner":"safesize-qa-ci","marker":"qa-ui-android-"+uuid.uuid4().hex}
         checkpoint("desktop fixture and timer upload")
         d.fixture(one)
         # No manual send: exercise actual foreground interval and server read.
         d.wait_upload(one,get)
+        assert (get("workspace=1").get("snapshot") or {}).get("entries",{}).get("safesize:viewport:auto:v1")==server_view_before,"Device-local viewport was uploaded"
         checkpoint("Android receive and apply desktop change")
         a.wait_marker(one,150)
         checkpoint("converge baseline before Android upload")
@@ -285,6 +287,8 @@ def run_ui(page,c,request,ok,revision,safe_workspace,check):
         checkpoint("Android fixture and timer upload")
         a.fixture(two)
         a.wait_upload(two,get)
+        assert (get("workspace=1").get("snapshot") or {}).get("entries",{}).get("safesize:viewport:auto:v1")==server_view_before,"Device-local viewport was uploaded"
+        check("Automatic viewport remains device-local",{"shared_settings_synced":True,"server_view_unchanged":True})
         checkpoint("desktop receive and apply Android change")
         d.wait_marker(two,150)
         checkpoint("converge final Workspace baseline")
