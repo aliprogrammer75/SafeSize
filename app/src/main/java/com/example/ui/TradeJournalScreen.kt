@@ -36,6 +36,7 @@ fun TradeJournalScreen(viewModel: TradeViewModel) {
     var tradeToClose by remember { mutableStateOf<Trade?>(null) }
 
         Column(modifier = Modifier.fillMaxSize()) {
+        LegacyJournalExport()
         TabRow(selectedTabIndex = selectedTabIndex) {
             Tab(selected = selectedTabIndex == 0, onClick = { selectedTabIndex = 0 }, text = { Text("پوزیشن‌های در جریان") })
             Tab(selected = selectedTabIndex == 1, onClick = { selectedTabIndex = 1 }, text = { Text("تاریخچه معاملات") })
