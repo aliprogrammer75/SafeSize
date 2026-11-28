@@ -26,6 +26,11 @@ jobs:
           gradle-version: '8.6'
       - name: Compile and test
         run: gradle --no-daemon --project-cache-dir /tmp/safesize-gradle :app:assembleDebug :app:testDebugUnitTest :app:lintDebug
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify Kotlin to WebCrypto journal compatibility
+        run: node integration/legacy_journal_qa.mjs app/build/legacy-journal-qa.json
       - uses: actions/upload-artifact@v4
         with:
           name: safesize-unified-debug
