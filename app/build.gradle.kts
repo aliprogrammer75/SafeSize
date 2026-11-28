@@ -14,11 +14,23 @@ android {
         applicationId = "com.example"
         minSdk = 26
         targetSdk = 34
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = 2
+        versionName = "1.1-unified"
+        manifestPlaceholders["safesizeAppLabel"] = "@string/app_name"
     }
 
     buildTypes {
+        // Side-by-side physical-phone acceptance build: never replaces com.example.
+        create("qa") {
+            initWith(getByName("debug"))
+            applicationIdSuffix = ".qa"
+            versionNameSuffix = "-qa"
+            matchingFallbacks += listOf("debug")
+            isDebuggable = true
+            signingConfig = signingConfigs.getByName("debug")
+            resValue("string", "safesize_qa_name", "SafeSize QA")
+            manifestPlaceholders["safesizeAppLabel"] = "@string/safesize_qa_name"
+        }
         release {
             isMinifyEnabled = false
         }
@@ -33,6 +45,10 @@ android {
 }
 
 dependencies {
+    testImplementation("junit:junit:4.13.2")
+    implementation("androidx.browser:browser:1.8.0")
+    implementation("com.google.firebase:firebase-messaging:24.0.3")
+    implementation("androidx.work:work-runtime-ktx:2.9.1")
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.lifecycle.runtime.ktx)
     implementation(libs.androidx.activity.compose)
@@ -49,4 +65,9 @@ dependencies {
     implementation(libs.androidx.datastore.preferences)
     implementation(libs.vico.compose)
     implementation(libs.vico.compose.m3)
+}
+
+// Synthetic compatibility fixture consumed by the cross-platform crypto test.
+tasks.withType<org.gradle.api.tasks.testing.Test>().configureEach {
+    systemProperty("safesize.legacy.fixture", layout.buildDirectory.file("legacy-journal-qa.json").get().asFile.absolutePath)
 }
