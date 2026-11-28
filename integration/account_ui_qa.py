@@ -169,10 +169,19 @@ class UI:
         self.wait_marker(expected)
     def matches_snapshot(self,snapshot):
         self.ready()
-        local=self.read("collectWorkspace()")
+        # Automatically captured viewports are device-local, not shared settings.
+        # Compare the full remaining shared snapshot and report only differing keys.
+        def normalized(v):
+            v=v or {}
+            return {"entries":{k:x for k,x in v.get("entries",{}).items() if k!="safesize:viewport:auto:v1"},"preferences":v.get("preferences",{})}
+        local=normalized(self.read("collectWorkspace()"))
         base=self.read("JSON.parse(localStorage.getItem('safesize:autosync:base:v1')||'null')")
-        # The product's sanitized snapshot contains only allowlisted keys.
-        return local==snapshot and bool(base) and base.get("snapshot")==snapshot
+        remote=normalized(snapshot)
+        baseline=normalized(base.get("snapshot")) if base else None
+        def differences(a,b):
+            if a is None:return ["missing_base"]
+            return sorted(kind+":"+k for kind in ("entries","preferences") for k in set(a[kind])|set(b[kind]) if a[kind].get(k)!=b[kind].get(k) or (k in a[kind])!=(k in b[kind]))
+        return {"matches":local==remote and baseline==remote,"localDiff":differences(local,remote),"baseDiff":differences(baseline,remote)}
     def accept_pending(self,probe):
         if probe["state"]=="conflict":
             self.sync_dialog();self.button("رفع تداخل: فقط بخش‌های متداخل از حساب",True)
@@ -224,10 +233,11 @@ def run_ui(page,c,request,ok,revision,safe_workspace,check):
             if not remote or remote.get("entries",{}).get(KEY)!=expected:
                 raise RuntimeError("Unexpected QA marker during baseline settlement")
             probes=[dev.sync_probe(expected) for dev in (d,a)]
-            matches=[dev.matches_snapshot(remote) for dev in (d,a)]
+            details=[dev.matches_snapshot(remote) for dev in (d,a)]
+            matches=[x["matches"] for x in details]
             now=time.monotonic()
             if now-last_log>=15:
-                print("UI BASELINE:",{"desktop_matches":matches[0],"Android_matches":matches[1],"desktop_state":probes[0]["state"],"Android_state":probes[1]["state"],"entry_count":len(remote.get("entries",{}))},flush=True)
+                print("UI BASELINE:",{"desktop_matches":matches[0],"Android_matches":matches[1],"desktop_state":probes[0]["state"],"Android_state":probes[1]["state"],"entry_count":len(remote.get("entries",{})),"desktop_diff":details[0],"Android_diff":details[1]},flush=True)
                 last_log=now
             if all(matches) and all(p["enabled"] and p["foreground"] and p["state"] not in ("pending","conflict","busy_edit","revision_changed","temporary_error") for p in probes):
                 d.close();a.close()
@@ -256,6 +266,10 @@ def run_ui(page,c,request,ok,revision,safe_workspace,check):
         a.enable(original)
         checkpoint("converge full initial Workspace baseline")
         settle(original)
+        # Deliberately create distinct ephemeral viewport anchors on the two
+        # isolated browsers; verify the real periodic uploader ignores them.
+        for dev,anchor in ((d,111),(a,222)):
+            dev.js("localStorage.setItem('safesize:viewport:auto:v1',"+json.dumps(json.dumps([{"i":0,"anchor":anchor,"space":7,"atLive":False}]))+");true")
         check("Both clients share full Workspace baseline",{"all_allowlisted_settings":True,"local_and_base_match_server":True})
         one={"owner":"safesize-qa-ci","marker":"qa-ui-desktop-"+uuid.uuid4().hex}
         two={"owner":"safesize-qa-ci","marker":"qa-ui-android-"+uuid.uuid4().hex}
