@@ -167,6 +167,20 @@ class UI:
             print("UI SYNC ENABLE FAILURE:",self.sync_probe(expected),flush=True)
             raise RuntimeError("Sync opt-in not enabled")
         self.wait_marker(expected)
+    def matches_snapshot(self,snapshot):
+        self.ready()
+        local=self.read("collectWorkspace()")
+        base=self.read("JSON.parse(localStorage.getItem('safesize:autosync:base:v1')||'null')")
+        # The product's sanitized snapshot contains only allowlisted keys.
+        return local==snapshot and bool(base) and base.get("snapshot")==snapshot
+    def accept_pending(self,probe):
+        if probe["state"]=="conflict":
+            self.sync_dialog();self.button("رفع تداخل: فقط بخش‌های متداخل از حساب",True)
+            return True
+        if probe["state"]=="pending":
+            self.sync_dialog();self.button("اعمال تغییرات دریافتی")
+            return True
+        return False
     def wait_upload(self,expected,get,seconds=180):
         # Observe the real periodic uploader, without manual sync or API writes.
         last_log=0;last=None
@@ -181,6 +195,7 @@ class UI:
             if facts!=last or now-last_log>=15:
                 print("UI UPLOAD STATE:", "desktop" if self.page else "Android",facts,flush=True)
                 last=facts;last_log=now
+            if not facts["serverMarkerMatches"]:time.sleep(3)
             return facts["serverMarkerMatches"]
         wait_for(step,seconds,"Periodic Workspace upload")
     def disable(self):
@@ -199,6 +214,32 @@ def run_ui(page,c,request,ok,revision,safe_workspace,check):
     original=initial["snapshot"]["entries"][KEY]
     assert original["owner"]=="safesize-qa-ci"
     own_bookmark=None
+    def settle(expected,seconds=240):
+        # Before each single-device timer test, synchronize ALL allowlisted
+        # settings, not just the QA marker. Browser defaults can be distinct.
+        # Setup may explicitly accept incoming changes, as the product requires.
+        end=time.monotonic()+seconds;last_actions={};last_log=0
+        while time.monotonic()<end:
+            remote=get("workspace=1").get("snapshot")
+            if not remote or remote.get("entries",{}).get(KEY)!=expected:
+                raise RuntimeError("Unexpected QA marker during baseline settlement")
+            probes=[dev.sync_probe(expected) for dev in (d,a)]
+            matches=[dev.matches_snapshot(remote) for dev in (d,a)]
+            now=time.monotonic()
+            if now-last_log>=15:
+                print("UI BASELINE:",{"desktop_matches":matches[0],"Android_matches":matches[1],"desktop_state":probes[0]["state"],"Android_state":probes[1]["state"],"entry_count":len(remote.get("entries",{}))},flush=True)
+                last_log=now
+            if all(matches) and all(p["enabled"] and p["foreground"] and p["state"] not in ("pending","conflict","busy_edit","revision_changed","temporary_error") for p in probes):
+                d.close();a.close()
+                # Re-read server after closing; do not mutate until all agree.
+                if get("workspace=1").get("snapshot")==remote:return
+            for i,dev in enumerate((d,a)):
+                if now-last_actions.get(i,0)<6:continue
+                if dev.accept_pending(probes[i]):last_actions[i]=now
+                elif not matches[i] and probes[i]["state"] not in ("busy_edit","temporary_error"):
+                    dev.sync_dialog();dev.button("بررسی و ارسال اکنون");last_actions[i]=now
+            time.sleep(3)
+        raise RuntimeError("Full Workspace baseline did not converge")
     stage="bring independent browsers to foreground"
     def checkpoint(name):
         nonlocal stage
@@ -213,6 +254,9 @@ def run_ui(page,c,request,ok,revision,safe_workspace,check):
         d.enable(original)
         checkpoint("Android enable and initial account application")
         a.enable(original)
+        checkpoint("converge full initial Workspace baseline")
+        settle(original)
+        check("Both clients share full Workspace baseline",{"all_allowlisted_settings":True,"local_and_base_match_server":True})
         one={"owner":"safesize-qa-ci","marker":"qa-ui-desktop-"+uuid.uuid4().hex}
         two={"owner":"safesize-qa-ci","marker":"qa-ui-android-"+uuid.uuid4().hex}
         checkpoint("desktop fixture and timer upload")
@@ -221,12 +265,16 @@ def run_ui(page,c,request,ok,revision,safe_workspace,check):
         d.wait_upload(one,get)
         checkpoint("Android receive and apply desktop change")
         a.wait_marker(one,150)
+        checkpoint("converge baseline before Android upload")
+        settle(one)
         check("Actual foreground UI autosync desktop to Android",{"timer_upload":True,"incoming_apply":True,"synthetic_fixture":True})
         checkpoint("Android fixture and timer upload")
         a.fixture(two)
         a.wait_upload(two,get)
         checkpoint("desktop receive and apply Android change")
         d.wait_marker(two,150)
+        checkpoint("converge final Workspace baseline")
+        settle(two)
         check("Actual foreground UI autosync Android to desktop",{"timer_upload":True,"incoming_apply":True,"synthetic_fixture":True})
         # Stop sync before replay so no reload can interrupt either session.
         checkpoint("disable sync before Replay")
