@@ -130,11 +130,52 @@ def test_web(m,dev,adb,check,elements,tap_label,wait_screen,report,out,package):
             tap_label(m,dev,"باز کردن فضای کاری آنلاین")
             target=wait_for(site_target,35,"SafeSize opened by native app")
         check("Chrome onboarding and actual SafeSize URL",target["url"])
-        c=CDP(target["webSocketDebuggerUrl"])
-        c.call("Runtime.enable");c.call("Network.enable");c.call("Page.enable")
-        # One reload to observe errors and actual responses from navigation onwards.
-        c.call("Page.reload",{"ignoreCache":False})
-        s=wait_for(lambda:ready(c,report),90,"Live chart and real market data")
+        # Attach to the foreground tab selected by the native app. On a fresh
+        # emulator, reloading during initial navigation can interrupt startup.
+        def attach(target):
+            client=CDP(target["webSocketDebuggerUrl"])
+            client.ws.settimeout(30)
+            try:
+                client.call("Page.enable");client.call("Runtime.enable");client.call("Network.enable")
+                client.call("Page.bringToFront")
+                return client
+            except Exception:
+                client.close()
+                raise
+        c=attach(target)
+        def wait_chart(client,seconds):
+            end=time.monotonic()+seconds
+            last_log=0
+            while time.monotonic()<end:
+                try:
+                    v=inspect(client)
+                    report["loading_state"]=v
+                    if v["ready"] and v["bars"]>=20 and v["plot"] and v["plot"]["w"]>100 and v["plot"]["h"]>80:
+                        return v
+                    if time.monotonic()-last_log>=15:
+                        print("CHART STARTUP:",{"ready":v.get("ready"),"bars":v.get("bars"),"view":v.get("view"),"plot":v.get("plot"),"errors":len(client.errors),"http_statuses":[n["status"] for n in client.network[-8:]]},flush=True)
+                        last_log=time.monotonic()
+                except (OSError,ValueError,websocket.WebSocketException) as e:
+                    if time.monotonic()-last_log>=15:
+                        print("CHART STARTUP: transport",type(e).__name__,flush=True)
+                        last_log=time.monotonic()
+                time.sleep(2)
+            raise RuntimeError("Live chart did not meet readiness criteria")
+        try:
+            s=wait_chart(c,90)
+        except RuntimeError as e:
+            # One controlled recovery before any drawing or endurance sample.
+            # Never retry an assertion once the real endurance test has started.
+            report["startup_recovery"]={"attempted":True,"errors_before":c.errors[:5],"network_before":c.network[-20:]}
+            print("CHART STARTUP: reattach foreground target and reload once",flush=True)
+            c.close();c=None
+            adb("forward","tcp:9222","localabstract:chrome_devtools_remote")
+            target=wait_for(site_target,30,"SafeSize target recovery")
+            c=attach(target)
+            c.call("Page.reload",{"ignoreCache":True})
+            s=wait_chart(c,120)
+        # The initial chart must have real data and the remaining assertions
+        # are unchanged. Preserve any recovered startup diagnostics in report.
         report["portrait"]=s;geometry(s)
         c.screenshot(out/"07-web-portrait.png");m.screenshot(dev,"07-mobile-portrait")
         check("Live Android chart","%d candles; %s viewport; plot %sx%s"%(s["bars"],s["view"],s["plot"]["w"],s["plot"]["h"]))
