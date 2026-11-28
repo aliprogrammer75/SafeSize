@@ -43,15 +43,33 @@ def chrome():
         if not success:
             out=adb("shell","monkey","-p",pkg,"-c","android.intent.category.LAUNCHER","1").decode(errors="replace")
             print("CHROME LAUNCH:",{"launcher_event_injected":"Events injected: 1" in out},flush=True)
+    # The runner is fresh and no account has been entered on Android yet.
+    # Recovery is restricted to this disposable emulator, never a user device.
     launch()
     adb("forward","tcp:9222","localabstract:chrome_devtools_remote")
-    end=time.monotonic()+150
-    last_diag=0; relaunched=False; https_opened=False
+    end=time.monotonic()+210
+    last_diag=0; https_opened=False; recovery_count=0
+    def recover(clear=False):
+        adb("shell","am","force-stop",pkg)
+        if clear:
+            out=adb("shell","pm","clear",pkg).decode(errors="replace")
+            if "Success" not in out:raise RuntimeError("Disposable Chrome reset failed")
+        time.sleep(3)
+        launch()
+        adb("forward","tcp:9222","localabstract:chrome_devtools_remote")
+        print("CHROME RECOVERY:",{"cleared_fresh_emulator_only":clear},flush=True)
     allowed=("use without an account","continue without an account","no thanks","not now","got it","accept & continue")
     while time.monotonic()<end:
         nodes=[]
         try:nodes=list(screen().iter("node"))
         except (ET.ParseError,subprocess.SubprocessError):pass
+        # A system ANR/crash dialog can cover Chrome while ActivityManager
+        # still reports Chrome in the foreground. Classify without logging text.
+        texts=[((n.get("text") or "")+" "+(n.get("content-desc") or "")).lower() for n in nodes if n.get("package")!=pkg]
+        chrome_error=any(("chrome" in t and ("isn't responding" in t or "is not responding" in t or "keeps stopping" in t or "has stopped" in t)) for t in texts)
+        if chrome_error and recovery_count<2:
+            print("CHROME STARTUP: Android system crash/ANR dialog detected",flush=True)
+            recover(clear=recovery_count==1);recovery_count+=1;https_opened=False;continue
         node=next((n for n in nodes if n.get("package")==pkg and ((n.get("text") or "").strip().lower() in allowed or (n.get("content-desc") or "").strip().lower() in allowed)),None)
         if node is not None:
             nums=list(map(int,re.findall(r"\d+",node.get("bounds",""))))
@@ -73,19 +91,24 @@ def chrome():
                 if c:
                     try:c.close()
                     except Exception:pass
-        elapsed=150-(end-time.monotonic())
+        elapsed=210-(end-time.monotonic())
         if time.monotonic()-last_diag>=15:
             activity=adb("shell","dumpsys","activity","activities").decode(errors="replace")
             focused=any(pkg in line for line in activity.splitlines() if "mResumedActivity" in line or "topResumedActivity" in line)
-            print("CHROME STARTUP:",{"page_targets":len(pages),"chrome_nodes":sum(n.get("package")==pkg for n in nodes),"chrome_foreground":focused,"ui_nodes":len(nodes)},flush=True)
+            pid=adb("shell","sh","-c","pidof com.android.chrome || true").decode(errors="replace").strip()
+            sockets=adb("shell","cat","/proc/net/unix").decode(errors="replace")
+            print("CHROME STARTUP:",{"page_targets":len(pages),"chrome_nodes":sum(n.get("package")==pkg for n in nodes),"chrome_foreground":focused,"ui_nodes":len(nodes),"chrome_process":bool(pid),"devtools_socket":"chrome_devtools_remote" in sockets,"system_dialog":chrome_error},flush=True)
             last_diag=time.monotonic()
         if elapsed>35 and not https_opened:
             # A normal HTTPS VIEW intent is supported by Chrome, unlike about:blank.
             out=adb("shell","am","start","-W","-a","android.intent.action.VIEW","-d",SITE,"-p",pkg).decode(errors="replace")
             print("CHROME LAUNCH:",{"https_intent_ok":"Status: ok" in out or "Activity not started" in out},flush=True)
             https_opened=True
-        if elapsed>75 and not relaunched:
-            launch();adb("forward","tcp:9222","localabstract:chrome_devtools_remote");relaunched=True
+        if (elapsed>70 and recovery_count==0) or (elapsed>140 and recovery_count==1):
+            recover(clear=recovery_count==1)
+            recovery_count+=1
+            # Reopen normal HTTPS only after the recovered Chrome initializes.
+            https_opened=False
         time.sleep(3)
     raise RuntimeError("Chrome page target not ready")
 def request(evaluate,route,body=None,nonce=None):
