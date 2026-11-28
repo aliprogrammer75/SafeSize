@@ -152,5 +152,5 @@ function ss_sms_get_value(?array $response): ?string {
     $value = $response['Value'] ?? null;
     if (!in_array($response['RetStatus'] ?? null, [1, '1'], true) || !is_scalar($value)) return null;
     $value = (string)$value;
-    return preg_match('/^[0-9]{1,12}(?:\.[0-9]{1,6})?$/D', $value) ? $value : null;
+    return preg_match('/^[0-9]{1,12}(?:\.[0-9]{1,18})?$/D', $value) ? $value : null;
 }

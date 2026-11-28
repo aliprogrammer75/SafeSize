@@ -26,7 +26,7 @@ function wp_safe_remote_post($url, $options) {
     same(0, $options['redirection'], 'TLS transport must not redirect');
     same(true, $options['sslverify'], 'TLS verification');
     parse_str($options['body'], $body);
-    if (str_ends_with($url, '/GetCredit')) return ['RetStatus' => 1, 'Value' => '50'];
+    if (str_ends_with($url, '/GetCredit')) return ['RetStatus' => 1, 'Value' => '123.456789012345'];
     if (str_ends_with($url, '/GetBasePrice')) return ['RetStatus' => 1, 'Value' => '3130.00'];
     if (str_ends_with($url, '/GetDeliveries2')) {
         same('12345678901234567890', $body['recId'], 'receipt precision');
@@ -157,9 +157,11 @@ same([], ss_sms_public(ss_sms_load(), 123)['rules'][0]['channels'], 'SMS disable
 $GLOBALS['options'] = [];
 $GLOBALS['smsCalls'] = [];
 putenv('SAFESIZE_SMS_MODE=off');
-same(['status' => 'connected', 'smsCredit' => '50', 'basePriceRial' => '3130.00'],
+same(['status' => 'connected', 'smsCredit' => '123.456789012345', 'basePriceRial' => '3130.00'],
     ss_sms_check_connection(), 'Read-only provider check works with sending disabled');
 same(0, count($GLOBALS['smsCalls']), 'API health check sends no SMS');
+same(null, ss_sms_get_value(['RetStatus'=>0, 'Value'=>'123.456789012345']), 'Reject failed provider response');
+same(null, ss_sms_get_value(['RetStatus'=>1, 'Value'=>'not_numeric']), 'Reject malformed credit');
 
 putenv('SAFESIZE_SMS_MODE=pilot');
 same(false, ss_sms_enabled(123), 'Pilot rejects configurations with more than one ID');
