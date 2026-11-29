@@ -20,15 +20,13 @@ export async function migrate(){
  await c.query("COMMIT");
  }catch(e){await c.query("ROLLBACK");throw e}finally{c.release()}
 }
-export async function evaluate(quotes:Quote[],observedAt:number){
- if(!pool||Date.now()-observedAt>15000||observedAt>Date.now()+1000||!quotes.length)return 0;
- const c=await pool.connect();try{
- await c.query("BEGIN");
+// The caller owns the transaction. Scope is used only by the rollback-only preview probe.
+async function evaluateWithin(c:pg.PoolClient,quotes:Quote[],accountScope:string|null=null){
  const result=await c.query(`WITH prices AS (
  SELECT symbol, "lastPrice"::numeric AS last_price,"markPrice"::numeric AS mark_price FROM jsonb_to_recordset($1::jsonb) AS x(symbol text,"lastPrice" text,"markPrice" text)
  ), matched AS (
  UPDATE ss_alerts a SET fired_at=now(),fired_price=CASE WHEN a.kind='MARK_PRICE' THEN p.mark_price ELSE p.last_price END
- FROM prices p WHERE a.symbol=p.symbol AND a.fired_at IS NULL
+ FROM prices p WHERE a.symbol=p.symbol AND a.fired_at IS NULL AND ($2::uuid IS NULL OR a.account_id=$2::uuid)
  AND ((a.condition='ABOVE' AND CASE WHEN a.kind='MARK_PRICE' THEN p.mark_price ELSE p.last_price END>=a.target)
  OR (a.condition='BELOW' AND CASE WHEN a.kind='MARK_PRICE' THEN p.mark_price ELSE p.last_price END<=a.target))
  RETURNING a.id,a.account_id,a.revision,a.fired_price
@@ -36,13 +34,46 @@ export async function evaluate(quotes:Quote[],observedAt:number){
  INSERT INTO ss_events(id,alert_id,revision,price) SELECT gen_random_uuid(),id,revision,fired_price FROM matched ON CONFLICT(alert_id,revision) DO NOTHING RETURNING id,alert_id
  ), deliveries AS (
  INSERT INTO ss_outbox(event_id,device_id) SELECT e.id,d.id FROM events e JOIN matched m ON m.id=e.alert_id JOIN ss_devices d ON d.account_id=m.account_id AND d.revoked_at IS NULL ON CONFLICT DO NOTHING
- ) SELECT count(*)::int AS count FROM events`,[JSON.stringify(quotes)]);
- await c.query("COMMIT");return Number(result.rows[0].count);
+ ) SELECT count(*)::int AS count FROM events`,[JSON.stringify(quotes),accountScope]);
+ return Number(result.rows[0].count);
+}
+export async function evaluate(quotes:Quote[],observedAt:number){
+ if(!pool||Date.now()-observedAt>15000||observedAt>Date.now()+1000||!quotes.length)return 0;
+ const c=await pool.connect();try{
+ await c.query("BEGIN");
+ const count=await evaluateWithin(c,quotes);
+ await c.query("COMMIT");return count;
  }catch(e){await c.query("ROLLBACK");throw e}finally{c.release()}
 }
-// Transaction rolled back: tests database writes without persisting synthetic users or alerts.
+// Real database integration test, isolated and always rolled back.
+// No real accounts, devices, push tokens or delivery attempts are created.
 export async function databaseProbe(){
- if(!pool)return false;const c=await pool.connect();try{
- await c.query("BEGIN");await c.query("INSERT INTO ss_accounts(id) VALUES($1)",[randomUUID()]);await c.query("ROLLBACK");return true;
+ if(!pool)return false;
+ const c=await pool.connect();
+ const account=randomUUID(),other=randomUUID(),alert=randomUUID(),notHit=randomUUID(),otherAlert=randomUUID();
+ const web=randomUUID(),android=randomUUID(),revoked=randomUUID(),foreign=randomUUID();
+ const symbol="QA"+randomUUID().replace(/-/g,"").slice(0,16).toUpperCase()+"USDT";
+ const expect=(ok:boolean,stage:string)=>{if(!ok)throw Error("database probe failed: "+stage)};
+ try{
+ await c.query("BEGIN");
+ await c.query("INSERT INTO ss_accounts(id) VALUES($1),($2)",[account,other]);
+ await c.query("INSERT INTO ss_alerts(id,account_id,symbol,kind,condition,target) VALUES($1,$2,$3,'MARK_PRICE','ABOVE',100),($4,$2,$3,'LAST_PRICE','ABOVE',101),($5,$6,$3,'MARK_PRICE','ABOVE',100)",[alert,account,symbol,notHit,otherAlert,other]);
+ await c.query("INSERT INTO ss_devices(id,account_id,platform,revoked_at) VALUES($1,$2,'web',NULL),($3,$2,'android',NULL),($4,$2,'android',now()),($5,$6,'web',NULL)",[web,account,android,revoked,foreign,other]);
+ const before=await evaluateWithin(c,[{symbol,lastPrice:"99.9",markPrice:"99.999999999999999999999999"}],account);
+ expect(before===0,"below target");
+ const first=await evaluateWithin(c,[{symbol,lastPrice:"99.9",markPrice:"100"}],account);
+ const second=await evaluateWithin(c,[{symbol,lastPrice:"99.9",markPrice:"100"}],account);
+ expect(first===1&&second===0,"threshold and idempotency");
+ const alerts=await c.query("SELECT id,fired_at IS NOT NULL AS fired FROM ss_alerts WHERE id=ANY($1::uuid[])",[[alert,notHit,otherAlert]]);
+ expect(alerts.rows.length===3&&alerts.rows.every(r=>r.fired===(r.id===alert)),"price kind and account scope");
+ const events=await c.query("SELECT id FROM ss_events WHERE alert_id=$1",[alert]);
+ expect(events.rows.length===1,"one history event");
+ const delivery=await c.query("SELECT device_id FROM ss_outbox WHERE event_id=$1",[events.rows[0].id]);
+ expect(delivery.rows.length===2&&delivery.rows.every(r=>r.device_id===web||r.device_id===android),"only active account devices");
+ await c.query("ROLLBACK");
+ const remaining=await c.query("SELECT count(*)::int AS n FROM ss_accounts WHERE id=ANY($1::uuid[])",[[account,other]]);
+ expect(remaining.rows[0].n===0,"rollback cleanup");
+ console.info("SAFE_SIZE_DB_PROBE passed: threshold, mark price, one event, two devices, revoked/foreign excluded, rollback");
+ return true;
  }catch(e){await c.query("ROLLBACK");throw e}finally{c.release()}
 }
