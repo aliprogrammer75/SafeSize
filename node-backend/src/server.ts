@@ -14,9 +14,12 @@ app.get<{Querystring:{symbol?:string}}>("/v1/market/tickers",async(req,reply)=>{
 });
 async function tick(){
  if(busy)return;busy=true;try{
- await market.refresh();
- if(pool){if(!dbReady){await migrate();dbReady=await databaseProbe()}await evaluate([...market.quotes.values()],market.updatedAt)}
- }catch(e){app.log.warn({name:e instanceof Error?e.name:"Error"},"market/database tick failed");if(pool){try{await pool.query("SELECT 1")}catch{dbReady=false}}}finally{busy=false}
+ try{await market.refresh()}catch(e){app.log.warn({name:e instanceof Error?e.name:"Error"},"market refresh failed");return}
+ if(pool){
+  try{if(!dbReady){await migrate();dbReady=await databaseProbe()}await evaluate([...market.quotes.values()],market.updatedAt)}
+  catch(e){dbReady=false;app.log.warn({name:e instanceof Error?e.name:"Error",code:typeof e==="object"&&e!==null&&"code" in e?String(e.code):undefined},"database/alert tick failed")}
+ }
+ }finally{busy=false}
 }
 const timer=setInterval(()=>void tick(),5000);
 app.addHook("onClose",async()=>{clearInterval(timer);await pool?.end()});
